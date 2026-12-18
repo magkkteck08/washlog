@@ -1,4 +1,5 @@
 'use client';
+import { STAFF_PROFILE } from '@/lib/staff-profile';
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
@@ -56,7 +57,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
                 WashLog
               </p>
               <p className="text-[11px] leading-tight text-slate-500 truncate">
-                {todayLabel ? `${todayLabel} \u00B7 Lagos` : 'Offline-first ledger'}
+                {todayLabel ? `${STAFF_PROFILE.company} \u00B7 ${todayLabel}` : `${STAFF_PROFILE.company} \u00B7 ${STAFF_PROFILE.role}`}
               </p>
             </div>
           </div>

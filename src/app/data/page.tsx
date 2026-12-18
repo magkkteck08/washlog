@@ -1,4 +1,5 @@
 'use client';
+import { STAFF_PROFILE } from '@/lib/staff-profile';
 
 import { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
@@ -289,6 +290,7 @@ function MyDataPageContent() {
           <div className="border-b border-black pb-2">
             <h1 className="text-xl font-bold">WashLog Financial Summary</h1>
             <p className="text-xs">Generated {todayKey} (Lagos) &middot; Offline Ledger Report</p>
+            <p className="text-xs font-semibold mt-0.5">{STAFF_PROFILE.name} &middot; {STAFF_PROFILE.role} &middot; {STAFF_PROFILE.company}</p>
           </div>
           <div className="grid grid-cols-3 gap-3 text-xs">
             <div className="border border-slate-400 p-2">
@@ -491,8 +493,8 @@ function MyDataPageContent() {
             <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" />
             <div className="min-w-0">
               <h2 className="text-sm font-bold text-slate-900">Security</h2>
-              <p className="text-[11px] text-slate-500 truncate">
-                Signed in as <strong>{username || 'Admin'}</strong>
+              <p className="text-[11px] text-slate-500 leading-snug">
+                {STAFF_PROFILE.name} &middot; {STAFF_PROFILE.role} at {STAFF_PROFILE.company} &middot; Login: <strong>{username || 'Admin'}</strong>
               </p>
             </div>
           </div>

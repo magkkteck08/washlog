@@ -1,4 +1,5 @@
 'use client';
+import { STAFF_PROFILE } from '@/lib/staff-profile';
 
 import { ClientReady } from '@/components/ClientReady';
 
@@ -110,6 +111,19 @@ function DashboardPageContent() {
   return (
     <div className="space-y-4">
       <div className="rounded-2xl bg-gradient-to-br from-emerald-800 via-emerald-900 to-slate-900 text-white p-4 shadow-md">
+        <div className="flex items-center justify-between gap-2 pb-2.5 mb-2.5 border-b border-white/15">
+          <div className="min-w-0">
+            <p className="text-sm font-bold text-white leading-tight truncate">
+              {STAFF_PROFILE.name}
+            </p>
+            <p className="text-[11px] text-emerald-100/85 leading-tight truncate">
+              {STAFF_PROFILE.company}
+            </p>
+          </div>
+          <span className="shrink-0 rounded-full bg-white/15 ring-1 ring-white/25 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-50">
+            {STAFF_PROFILE.role}
+          </span>
+        </div>
         <p className="text-xs font-medium text-emerald-100">Core principle</p>
         <p className="mt-1 text-sm leading-snug">
           Where your money came from, where it went, what you saved, and what you actually have.
