@@ -1,4 +1,6 @@
 'use client';
+import { ShareRoundupPanel } from '@/components/reports/ShareRoundupPanel';
+import { STAFF_PROFILE } from '@/lib/staff-profile';
 
 import { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
@@ -115,6 +117,14 @@ function ReportsPageContent() {
 
   return (
     <div className="space-y-4">
+      <div className="flex items-center justify-between gap-2 rounded-2xl bg-gradient-to-r from-emerald-800 to-slate-900 text-white px-3.5 py-2.5 shadow-sm">
+        <p className="text-xs font-bold truncate">
+          {STAFF_PROFILE.name} <span className="font-normal text-emerald-100/85">&middot; {STAFF_PROFILE.company}</span>
+        </p>
+        <span className="shrink-0 rounded-full bg-white/15 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-50">
+          {STAFF_PROFILE.role}
+        </span>
+      </div>
       <div className="flex items-center gap-2">
         <BarChart3 className="w-5 h-5 text-emerald-700" />
         <h1 className="text-lg font-bold text-slate-900">Reports</h1>
@@ -301,6 +311,7 @@ function ReportsPageContent() {
           <strong className="text-emerald-800">{formatNaira(summary.totalMoneyKobo)}</strong>
         </div>
       </section>
+          <ShareRoundupPanel />
     </div>
   );
 }

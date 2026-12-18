@@ -1,4 +1,5 @@
 'use client';
+import { STAFF_PROFILE } from '@/lib/staff-profile';
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { Check, Copy, Eye, EyeOff, KeyRound, Lock, ShieldCheck } from 'lucide-react';
@@ -265,6 +266,10 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
   return (
     <div className="min-h-[100dvh] bg-gradient-to-b from-emerald-950 via-slate-900 to-slate-950 flex flex-col items-center justify-center px-4 py-8">
       <div className="w-full max-w-sm rounded-3xl bg-white/95 backdrop-blur p-5 sm:p-6 shadow-2xl ring-1 ring-white/20 space-y-5">
+          <div className="flex items-center justify-between gap-2 rounded-xl bg-emerald-50 border border-emerald-200/80 px-3 py-2 text-[11px] text-emerald-950">
+            <span className="font-bold truncate">{STAFF_PROFILE.name} · {STAFF_PROFILE.company}</span>
+            <span className="shrink-0 rounded-full bg-emerald-700 px-2 py-0.5 text-[10px] font-semibold text-white">{STAFF_PROFILE.role}</span>
+          </div>
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-600 to-emerald-800 text-white shadow-sm flex items-center justify-center shrink-0">
             {mode === 'setup' || mode === 'recovery-show' ? (
