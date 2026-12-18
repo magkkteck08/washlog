@@ -17,8 +17,8 @@ import { formatNaira, nairaToKobo } from '@/lib/money';
 import type { Allocation, AllocationTemplate, CarWash } from '@/lib/types';
 import { DEFAULT_ACCOUNT_IDS, DEFAULT_TEMPLATE_IDS, recordCarWash } from '@/lib/washlog-service';
 
-const QUICK_VEHICLES = ['Toyota', 'Lexus', 'Honda', 'Mercedes', 'Hyundai', 'SUV'];
-const QUICK_SERVICES = ['Regular wash', 'Full wash', 'Interior', 'Engine wash'];
+const QUICK_VEHICLES = ['Toyota', 'Lexus', 'Honda', 'Mercedes', 'Hyundai', 'SUV', 'Bike', 'Rug'];
+const QUICK_SERVICES = ['Regular wash', 'Full wash', 'Interior', 'Engine wash', 'Rug wash', 'Bike wash'];
 
 type SplitMode = 'template' | 'custom_pct' | 'custom_fixed';
 
