@@ -1,4 +1,4 @@
-const CACHE_NAME = 'washlog-v2';
+const CACHE_NAME = 'washlog-v3';
 const PRECACHE_URLS = [
   '/',
   '/worklog',

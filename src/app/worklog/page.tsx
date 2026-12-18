@@ -64,6 +64,7 @@ function WorkLogPageContent() {
   const [historyBusy, setHistoryBusy] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [historyNotice, setHistoryNotice] = useState<string | null>(null);
+  const [orphanWashId, setOrphanWashId] = useState<string | null>(null);
 
   const data = useLiveQuery(async () => {
     const [accounts, templates, carWashes, allocations] = await Promise.all([
@@ -168,6 +169,7 @@ function WorkLogPageContent() {
     setHistoryError(null);
     setHistoryNotice(null);
     setConfirmDeleteWashId(null);
+    setOrphanWashId(null);
     setEditingWashId(cw.id);
     setEditVehicle(cw.vehicle);
     setEditModel(cw.vehicleModel ?? '');
@@ -201,7 +203,7 @@ function WorkLogPageContent() {
         effectiveTime: editTime,
       });
       setEditingWashId(null);
-      setHistoryNotice('Car wash updated. Splits and balances recalculated.');
+      setHistoryNotice('Car wash updated. Dashboard, Money, Calendar, and Reports updated.');
     } catch (err: unknown) {
       setHistoryError(err instanceof Error ? err.message : 'Could not update car wash.');
     } finally {
@@ -209,16 +211,25 @@ function WorkLogPageContent() {
     }
   }
 
-  async function confirmDeleteWash(carWashId: string) {
+  async function confirmDeleteWash(carWashId: string, allowMissingLinkedTx = false) {
     setHistoryError(null);
     setHistoryNotice(null);
     setHistoryBusy(true);
     try {
-      await softDeleteCarWashEntry(carWashId);
+      const res = await softDeleteCarWashEntry(carWashId, { allowMissingLinkedTx });
       setConfirmDeleteWashId(null);
-      setHistoryNotice('Car wash deleted along with its splits and personal income.');
+      setOrphanWashId(null);
+      setHistoryNotice(
+        res.removedLinkedTx
+          ? 'Car wash deleted along with its splits and linked income. Dashboard and Reports updated.'
+          : 'Car wash and split rows removed. No active linked income row was found.',
+      );
     } catch (err: unknown) {
-      setHistoryError(err instanceof Error ? err.message : 'Could not delete car wash.');
+      const msg = err instanceof Error ? err.message : 'Could not delete car wash.';
+      setHistoryError(msg);
+      if (msg.includes('Could not locate the linked')) {
+        setOrphanWashId(carWashId);
+      }
     } finally {
       setHistoryBusy(false);
     }
@@ -830,26 +841,44 @@ function WorkLogPageContent() {
                       </div>
                     </div>
                   ) : confirmDeleteWashId === cw.id ? (
-                    <div className="rounded-lg bg-rose-50 border border-rose-200 px-2.5 py-2 flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-medium text-rose-900">
-                        Delete wash, splits &amp; income?
-                      </span>
-                      <div className="flex gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          disabled={historyBusy}
-                          onClick={() => confirmDeleteWash(cw.id)}
-                          className="rounded-md bg-rose-700 px-2.5 py-1 text-[11px] font-bold text-white"
-                        >
-                          Confirm
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteWashId(null)}
-                          className="rounded-md border border-rose-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-rose-800"
-                        >
-                          Cancel
-                        </button>
+                    <div className="rounded-lg bg-rose-50 border border-rose-200 px-2.5 py-2 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-medium text-rose-900">
+                          {orphanWashId === cw.id
+                            ? 'No linked income row found. Delete wash and splits only?'
+                            : 'Delete wash, splits & income?'}
+                        </span>
+                        <div className="flex gap-1.5 shrink-0">
+                          {orphanWashId === cw.id ? (
+                            <button
+                              type="button"
+                              disabled={historyBusy}
+                              onClick={() => confirmDeleteWash(cw.id, true)}
+                              className="rounded-md bg-amber-700 px-2.5 py-1 text-[11px] font-bold text-white"
+                            >
+                              Delete wash only
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={historyBusy}
+                              onClick={() => confirmDeleteWash(cw.id, false)}
+                              className="rounded-md bg-rose-700 px-2.5 py-1 text-[11px] font-bold text-white"
+                            >
+                              Confirm
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setConfirmDeleteWashId(null);
+                              setOrphanWashId(null);
+                            }}
+                            className="rounded-md border border-rose-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-rose-800"
+                          >
+                            Cancel
+                          </button>
+                        </div>
                       </div>
                     </div>
                   ) : (
