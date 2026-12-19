@@ -1,4 +1,5 @@
 'use client';
+import { OwnerDailyReportPanel } from '@/components/reports/OwnerDailyReportPanel';
 import { ShareRoundupPanel } from '@/components/reports/ShareRoundupPanel';
 import { STAFF_PROFILE } from '@/lib/staff-profile';
 
@@ -311,7 +312,8 @@ function ReportsPageContent() {
           <strong className="text-emerald-800">{formatNaira(summary.totalMoneyKobo)}</strong>
         </div>
       </section>
-          <ShareRoundupPanel />
+          <OwnerDailyReportPanel />
+      <ShareRoundupPanel />
     </div>
   );
 }
