@@ -23,7 +23,7 @@ function handleWashlogNavClick(e: ReactMouseEvent<HTMLElement>) {
     clearTimeout(washlogNavTimer);
     washlogNavTimer = null;
   }
-  const target = e.target as HTMLElement | null;
+  const target = e.target as Element | null;
   const anchor = target ? (target.closest('a[href]') as HTMLAnchorElement | null) : null;
   if (!anchor) return;
   if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
@@ -48,7 +48,7 @@ function handleWashlogNavClick(e: ReactMouseEvent<HTMLElement>) {
     if (window.location.pathname === startPath && startPath !== targetUrl.pathname) {
       window.location.assign(dest);
     }
-  }, 450);
+  }, 400);
 }
 
 import { AuthGate, useAuth } from '@/components/AuthGate';
@@ -138,7 +138,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
 
       <nav
         aria-label="Primary navigation"
-        className="touch-manipulation pointer-events-auto fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200/80 pb-[env(safe-area-inset-bottom)] shadow-[0_-4px_20px_rgba(15,23,42,0.05)]"
+        className="touch-manipulation pointer-events-auto fixed bottom-0 inset-x-0 z-40 bg-white border-t border-slate-200/80 pb-[env(safe-area-inset-bottom)] shadow-[0_-4px_20px_rgba(15,23,42,0.05)]"
        onClickCapture={handleWashlogNavClick}>
         <div className="max-w-lg mx-auto grid grid-cols-6 px-1 py-1 gap-0.5">
           {NAV_ITEMS.map(({ href, label, icon: Icon }) => {
@@ -147,10 +147,11 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
               <Link
                 key={href}
                 href={href}
-                className={`flex flex-col items-center justify-center gap-0.5 py-1.5 px-0.5 min-h-[54px] rounded-xl transition-colors ${
+                prefetch={true}
+                className={`flex flex-col items-center justify-center gap-0.5 py-1.5 px-0.5 min-h-[54px] rounded-xl touch-manipulation select-none transition-transform duration-75 active:scale-95 ${
                   active
                     ? 'bg-emerald-50 text-emerald-800 font-bold'
-                    : 'text-slate-500 hover:text-slate-800 active:bg-slate-100'
+                    : 'text-slate-500 hover:text-slate-800 active:bg-emerald-50 active:text-emerald-800'
                 }`}
               >
                 <Icon className={`w-[18px] h-[18px] sm:w-5 sm:h-5 ${active ? 'stroke-[2.25]' : 'stroke-[1.75]'}`} />

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'washlog-v12';
+const CACHE_NAME = 'washlog-v15';
 const PRECACHE_URLS = [
   "/",
   "/worklog",
@@ -14,17 +14,37 @@ const PRECACHE_URLS = [
   "/icons/"
 ];
 
+async function precacheAppShell(cache) {
+  const assetUrls = new Set();
+  await Promise.allSettled(
+    PRECACHE_URLS.map(async (url) => {
+      const res = await fetch(url, { credentials: 'same-origin', cache: 'no-cache' });
+      if (!res || !res.ok) return;
+      await cache.put(url, res.clone());
+      const ct = res.headers.get('content-type') || '';
+      if (ct.includes('text/html')) {
+        const html = await res.text();
+        const matches = html.match(/\/_next\/static\/[a-zA-Z0-9._~+%\/-]+/g) || [];
+        for (const asset of matches) assetUrls.add(asset);
+      }
+    }),
+  );
+  await Promise.allSettled(
+    Array.from(assetUrls).map(async (asset) => {
+      const existing = await cache.match(asset, { ignoreSearch: true });
+      if (existing) return;
+      const res = await fetch(asset, { credentials: 'same-origin' });
+      if (res && res.ok) await cache.put(asset, res);
+    }),
+  );
+}
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) =>
-      Promise.allSettled(
-        PRECACHE_URLS.map((url) =>
-          fetch(url, { credentials: 'same-origin', cache: 'no-cache' })
-            .then((res) => (res && res.ok ? cache.put(url, res) : undefined))
-            .catch(() => undefined),
-        ),
-      ),
-    ),
+    caches
+      .open(CACHE_NAME)
+      .then((cache) => precacheAppShell(cache))
+      .then(() => self.skipWaiting()),
   );
 });
 
@@ -65,50 +85,62 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/')) return;
 
+  const isPrefetch =
+    request.headers.get('Next-Router-Prefetch') === '1' ||
+    request.headers.has('Next-Router-Segment-Prefetch');
   const isRsc =
     request.headers.get('RSC') === '1' ||
     request.headers.has('Next-Router-State-Tree') ||
     url.searchParams.has('_rsc');
 
-  // Never serve cached HTML for Next.js RSC fetches and never let them hang
+  // Let background prefetches finish; fail stalled live-tap RSC requests at 400ms
   if (isRsc) {
-    event.respondWith(fetchWithTimeout(request, undefined, 1500).catch(() => Response.error()));
+    const limit = isPrefetch ? 4000 : 400;
+    event.respondWith(fetchWithTimeout(request, undefined, limit).catch(() => Response.error()));
     return;
   }
 
-  // Page navigations: fast network-first (1.2s cap) with instant cached shell fallback
+  // Static page navigations: cache-first for instant switching, refresh in background
   if (request.mode === 'navigate') {
-    event.respondWith(
-      fetchWithTimeout(request.url, { credentials: 'same-origin' }, 1200)
-        .then((res) => {
-          const ct = res.headers.get('content-type') || '';
-          if (res.ok && ct.includes('text/html')) {
-            const copy = res.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(url.pathname, copy));
-          }
-          return res;
-        })
-        .catch(async () => {
+    const refresh = fetchWithTimeout(
+      url.pathname,
+      { credentials: 'same-origin', cache: 'no-cache' },
+      4000,
+    )
+      .then(async (res) => {
+        const ct = res.headers.get('content-type') || '';
+        if (res && res.ok && ct.includes('text/html')) {
           const cache = await caches.open(CACHE_NAME);
-          return (
-            (await cache.match(url.pathname)) ||
-            (await cache.match(request, { ignoreSearch: true })) ||
-            (await cache.match('/')) ||
-            Response.error()
-          );
-        }),
+          await cache.put(url.pathname, res.clone());
+        }
+        return res;
+      })
+      .catch(() => undefined);
+
+    event.respondWith(
+      caches.open(CACHE_NAME).then(async (cache) => {
+        const cached = await cache.match(url.pathname, { ignoreSearch: true });
+        if (cached) {
+          event.waitUntil(refresh);
+          return cached;
+        }
+        const fresh = await refresh;
+        if (fresh) return fresh;
+        return (await cache.match('/')) || Response.error();
+      }),
     );
     return;
   }
 
-  // Hashed static assets: cache-first for fast loads
+  // Hashed static assets: cache-first (ignore ?dpl= query differences on /_next/static/*)
+  const isNextStatic = url.pathname.startsWith('/_next/static/');
   const isStatic =
-    url.pathname.startsWith('/_next/static/') ||
+    isNextStatic ||
     /\.(?:js|css|png|jpg|jpeg|svg|webp|ico|woff2?|webmanifest)$/i.test(url.pathname);
 
   if (isStatic) {
     event.respondWith(
-      caches.match(request).then((cached) => {
+      caches.match(request, { ignoreSearch: isNextStatic }).then((cached) => {
         if (cached) return cached;
         return fetch(request).then((res) => {
           if (res.ok) {
@@ -123,14 +155,18 @@ self.addEventListener('fetch', (event) => {
   }
 
   event.respondWith(
-    fetchWithTimeout(request, undefined, 2000)
-      .then((res) => {
-        if (res.ok) {
-          const copy = res.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
-        }
-        return res;
-      })
-      .catch(() => caches.match(request).then((c) => c || Response.error())),
+    caches.match(request).then(
+      (cached) =>
+        cached ||
+        fetchWithTimeout(request, undefined, 2000)
+          .then((res) => {
+            if (res.ok) {
+              const copy = res.clone();
+              caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+            }
+            return res;
+          })
+          .catch(() => Response.error()),
+    ),
   );
 });
