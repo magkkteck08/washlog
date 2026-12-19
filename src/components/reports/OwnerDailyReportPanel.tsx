@@ -40,6 +40,7 @@ const EMAIL_KEY = 'washlog.ownerReport.email.v1';
 const WHATSAPP_KEY = 'washlog.ownerReport.whatsapp.v1';
 const RULE_KEY = 'washlog.ownerReport.expenseRule.v1';
 const SHOP_EXPENSES_KEY = 'washlog.ownerReport.shopExpenses.v1';
+const EXCLUDED_JOBS_KEY = 'washlog.ownerReport.excludedJobs.v1';
 
 interface SavedShopExpense {
   id: string;
@@ -57,10 +58,12 @@ export function OwnerDailyReportPanel() {
   const [ownerWhatsApp, setOwnerWhatsApp] = useState('');
   const [expenseRule, setExpenseRule] = useState<ExpenseRule>('from_business');
   const [shopExpensesByDate, setShopExpensesByDate] = useState<Record<string, SavedShopExpense[]>>({});
+  const [excludedJobsByDate, setExcludedJobsByDate] = useState<Record<string, string[]>>({});
   const [ledgerToggleOverrides, setLedgerToggleOverrides] = useState<Record<string, boolean>>({});
 
   const [expLabel, setExpLabel] = useState('');
   const [expAmount, setExpAmount] = useState('');
+  const [includeWorkSummary, setIncludeWorkSummary] = useState(true);
   const [includeItemizedList, setIncludeItemizedList] = useState(true);
   const [includeWorkerBreakdown, setIncludeWorkerBreakdown] = useState(true);
   const [note, setNote] = useState('');
@@ -89,6 +92,12 @@ export function OwnerDailyReportPanel() {
       if (rawExpenses) {
         const parsed = JSON.parse(rawExpenses) as Record<string, SavedShopExpense[]>;
         if (parsed && typeof parsed === 'object') setShopExpensesByDate(parsed);
+      }
+
+      const rawExcluded = window.localStorage.getItem(EXCLUDED_JOBS_KEY);
+      if (rawExcluded) {
+        const parsed = JSON.parse(rawExcluded) as Record<string, string[]>;
+        if (parsed && typeof parsed === 'object') setExcludedJobsByDate(parsed);
       }
     } catch {
       // Ignore storage access failures
@@ -161,36 +170,62 @@ export function OwnerDailyReportPanel() {
     return [...fromLedger, ...fromShop];
   }, [ledgerExpensesForDay, savedShopExpenses]);
 
-  const summary = useMemo(() => {
+  // All recorded jobs for the selected day (for the on-card checklist)
+  const allDaySummary = useMemo(() => {
     return computeDailyOwnerReport({
       dateKey: selectedDate,
       carWashes: dbData?.carWashes ?? [],
       allocations: dbData?.allocations ?? [],
+      expenses: [],
+      expenseRule,
+    });
+  }, [dbData, selectedDate, expenseRule]);
+
+  const excludedSet = useMemo(
+    () => new Set(excludedJobsByDate[selectedDate] ?? []),
+    [excludedJobsByDate, selectedDate],
+  );
+
+  const includedCarWashes = useMemo(() => {
+    const all = dbData?.carWashes ?? [];
+    if (excludedSet.size === 0) return all;
+    return all.filter((cw) => !(cw.effectiveDate === selectedDate && excludedSet.has(cw.id)));
+  }, [dbData, selectedDate, excludedSet]);
+
+  const summary = useMemo(() => {
+    return computeDailyOwnerReport({
+      dateKey: selectedDate,
+      carWashes: includedCarWashes,
+      allocations: dbData?.allocations ?? [],
       expenses: includedExpenses,
       expenseRule,
     });
-  }, [dbData, selectedDate, includedExpenses, expenseRule]);
+  }, [includedCarWashes, dbData, selectedDate, includedExpenses, expenseRule]);
 
-  // Keep the hidden/visible canvas in sync so Save PNG & Share image + text work instantaneously
+  const excludedCount = Math.max(0, allDaySummary.totalWashes - summary.totalWashes);
+
+  // Keep canvas in sync so Save PNG & Share image + text work instantaneously
   useEffect(() => {
     if (!canvasRef.current) return;
     renderOwnerReportToCanvas(canvasRef.current, {
       summary,
+      includeWorkSummary,
       includeItemizedList,
       includeWorkerBreakdown,
       note,
     });
-  }, [summary, includeItemizedList, includeWorkerBreakdown, note]);
+  }, [summary, includeWorkSummary, includeItemizedList, includeWorkerBreakdown, note]);
 
   const emailDraft = useMemo(
     () =>
       buildOwnerReportEmail({
         summary,
+        includeWorkSummary,
         includeItemizedList,
         includeWorkerBreakdown,
         note,
       }),
-    [summary, includeItemizedList, includeWorkerBreakdown, note],
+    [summary, includeWorkSummary, includeItemizedList, includeWorkerBreakdown, note],
   );
 
   const mailtoUrl = useMemo(() => {
@@ -216,6 +251,35 @@ export function OwnerDailyReportPanel() {
     () => buildOwnerWhatsAppUrl(ownerWhatsApp, whatsappText),
     [ownerWhatsApp, whatsappText],
   );
+
+  function saveExcludedJobsMap(nextMap: Record<string, string[]>) {
+    setExcludedJobsByDate(nextMap);
+    try {
+      window.localStorage.setItem(EXCLUDED_JOBS_KEY, JSON.stringify(nextMap));
+    } catch {
+      // Ignore
+    }
+  }
+
+  function toggleJobIncluded(jobId: string, include: boolean) {
+    const current = new Set(excludedJobsByDate[selectedDate] ?? []);
+    if (include) current.delete(jobId);
+    else current.add(jobId);
+    const nextMap = { ...excludedJobsByDate };
+    if (current.size === 0) delete nextMap[selectedDate];
+    else nextMap[selectedDate] = Array.from(current);
+    saveExcludedJobsMap(nextMap);
+  }
+
+  function setAllJobsIncluded(includeAll: boolean) {
+    const nextMap = { ...excludedJobsByDate };
+    if (includeAll) {
+      delete nextMap[selectedDate];
+    } else {
+      nextMap[selectedDate] = allDaySummary.washRows.map((row) => row.id);
+    }
+    saveExcludedJobsMap(nextMap);
+  }
 
   function handleOwnerEmailChange(val: string) {
     setOwnerEmail(val);
@@ -320,6 +384,7 @@ export function OwnerDailyReportPanel() {
     try {
       renderOwnerReportToCanvas(canvasRef.current, {
         summary,
+        includeWorkSummary,
         includeItemizedList,
         includeWorkerBreakdown,
         note,
@@ -343,6 +408,7 @@ export function OwnerDailyReportPanel() {
     try {
       renderOwnerReportToCanvas(canvasRef.current, {
         summary,
+        includeWorkSummary,
         includeItemizedList,
         includeWorkerBreakdown,
         note,
@@ -366,7 +432,7 @@ export function OwnerDailyReportPanel() {
         });
         setNotice(
           whatsappText.length > 1000
-            ? 'Shared image and text. If WhatsApp trims a long caption, tap Copy to paste the full text.'
+            ? 'Shared image and text. If WhatsApp trims a long caption, tap Copy text to paste the full text.'
             : 'Shared report image and text.',
         );
       } else {
@@ -394,7 +460,7 @@ export function OwnerDailyReportPanel() {
     }
     if (whatsappUrl.length > 2000) {
       setNotice(
-        'Opening WhatsApp text chat. If the bottom of the list gets cut off, tap Copy and paste it in.',
+        'Opening WhatsApp text chat. If the bottom of the list gets cut off, tap Copy text and paste it in.',
       );
     } else {
       setNotice(
@@ -411,7 +477,7 @@ export function OwnerDailyReportPanel() {
     window.location.href = mailtoUrl;
     if (mailtoUrl.length > 1800) {
       setNotice(
-        'Opened email app. If your app cuts off the bottom of the list, tap Copy and paste it in.',
+        'Opened email app. If your app cuts off the bottom of the list, tap Copy text and paste it in.',
       );
     } else {
       setNotice(
@@ -466,13 +532,15 @@ export function OwnerDailyReportPanel() {
           <h2 className="text-sm font-bold text-slate-900">End-of-day owner report</h2>
         </div>
         <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[10px] font-bold text-emerald-800 shrink-0">
-          {summary.totalWashes} {summary.totalWashes === 1 ? 'job' : 'jobs'}
+          {excludedCount > 0
+            ? `${summary.totalWashes}/${allDaySummary.totalWashes} jobs`
+            : `${summary.totalWashes} ${summary.totalWashes === 1 ? 'job' : 'jobs'}`}
         </span>
       </div>
 
       <p className="text-xs text-slate-500 leading-relaxed">
-        Share a clean PNG report card with full text (or send direct via WhatsApp/email) with
-        today&apos;s car and bike counts, customer payments received, expenses, and final split.
+        Share a clean PNG report card with full text (or send direct via WhatsApp/email). Choose
+        which jobs done on the selected day to include below.
       </p>
 
       {/* Date Picker & Quick Day Switch */}
@@ -550,38 +618,42 @@ export function OwnerDailyReportPanel() {
 
       {/* Counts & Gross Totals */}
       <div className="grid grid-cols-2 gap-2">
-        <div className="rounded-xl bg-slate-50 border border-slate-100 p-2.5">
-          <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-            Cars washed
-          </p>
-          <p className="text-lg font-extrabold text-slate-900 leading-tight">
-            {summary.cars.count}
-          </p>
-          <p className="text-[11px] text-slate-600">{formatNaira(summary.cars.revenueKobo)}</p>
-        </div>
-        <div className="rounded-xl bg-slate-50 border border-slate-100 p-2.5">
-          <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-            Bikes washed
-          </p>
-          <p className="text-lg font-extrabold text-slate-900 leading-tight">
-            {summary.bikes.count}
-          </p>
-          <p className="text-[11px] text-slate-600">{formatNaira(summary.bikes.revenueKobo)}</p>
-        </div>
-        {summary.rugs.count > 0 && (
-          <div className="rounded-xl bg-slate-50 border border-slate-100 p-2.5">
-            <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-              Rugs washed
-            </p>
-            <p className="text-lg font-extrabold text-slate-900 leading-tight">
-              {summary.rugs.count}
-            </p>
-            <p className="text-[11px] text-slate-600">{formatNaira(summary.rugs.revenueKobo)}</p>
-          </div>
+        {includeWorkSummary && (
+          <>
+            <div className="rounded-xl bg-slate-50 border border-slate-100 p-2.5">
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                Cars washed
+              </p>
+              <p className="text-lg font-extrabold text-slate-900 leading-tight">
+                {summary.cars.count}
+              </p>
+              <p className="text-[11px] text-slate-600">{formatNaira(summary.cars.revenueKobo)}</p>
+            </div>
+            <div className="rounded-xl bg-slate-50 border border-slate-100 p-2.5">
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                Bikes washed
+              </p>
+              <p className="text-lg font-extrabold text-slate-900 leading-tight">
+                {summary.bikes.count}
+              </p>
+              <p className="text-[11px] text-slate-600">{formatNaira(summary.bikes.revenueKobo)}</p>
+            </div>
+            {summary.rugs.count > 0 && (
+              <div className="rounded-xl bg-slate-50 border border-slate-100 p-2.5">
+                <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                  Rugs washed
+                </p>
+                <p className="text-lg font-extrabold text-slate-900 leading-tight">
+                  {summary.rugs.count}
+                </p>
+                <p className="text-[11px] text-slate-600">{formatNaira(summary.rugs.revenueKobo)}</p>
+              </div>
+            )}
+          </>
         )}
         <div
           className={`rounded-xl bg-emerald-50 border border-emerald-200/70 p-2.5 ${
-            summary.rugs.count > 0 ? '' : 'col-span-2'
+            includeWorkSummary && summary.rugs.count > 0 ? '' : 'col-span-2'
           }`}
         >
           <p className="text-[10px] font-semibold uppercase tracking-wide text-emerald-800">
@@ -596,6 +668,84 @@ export function OwnerDailyReportPanel() {
             {formatPct(summary.grossColleaguePct)}
           </p>
         </div>
+      </div>
+
+      {/* Jobs Done Checklist (select which washes to include per day) */}
+      <div className="rounded-xl bg-slate-50 border border-slate-100 p-3 space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-xs font-bold text-slate-900">
+            Jobs done on {selectedDate}{' '}
+            <span className="font-semibold text-slate-500">
+              ({summary.totalWashes}/{allDaySummary.totalWashes} included)
+            </span>
+          </p>
+          {allDaySummary.totalWashes > 0 && (
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setAllJobsIncluded(true)}
+                className="rounded-md border border-slate-300 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-700"
+              >
+                All
+              </button>
+              <button
+                type="button"
+                onClick={() => setAllJobsIncluded(false)}
+                className="rounded-md border border-slate-300 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-700"
+              >
+                None
+              </button>
+            </div>
+          )}
+        </div>
+
+        {allDaySummary.washRows.length === 0 ? (
+          <p className="text-[11px] text-slate-500">No jobs recorded on {selectedDate}.</p>
+        ) : (
+          <div className="max-h-56 overflow-y-auto space-y-1.5 pr-0.5">
+            {allDaySummary.washRows.map((row) => {
+              const checked = !excludedSet.has(row.id);
+              const tag = row.kind === 'bike' ? 'Bike' : row.kind === 'rug' ? 'Rug' : 'Car';
+              return (
+                <label
+                  key={row.id}
+                  className={`flex items-start justify-between gap-2 rounded-lg border px-2.5 py-2 text-xs transition-colors ${
+                    checked
+                      ? 'bg-white border-emerald-200/80 text-slate-900'
+                      : 'bg-slate-100/70 border-slate-200 text-slate-400'
+                  }`}
+                >
+                  <span className="flex items-start gap-2 min-w-0">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={(e) => toggleJobIncluded(row.id, e.target.checked)}
+                      className="mt-0.5 shrink-0"
+                    />
+                    <span className="min-w-0 leading-snug">
+                      <span className="block font-semibold truncate">
+                        {row.time ? `${row.time} \u00B7 ` : ''}[{tag}] {row.item} - {row.service}
+                      </span>
+                      <span className="block text-[10px] text-slate-500 truncate">
+                        {row.splitSummary}
+                      </span>
+                    </span>
+                  </span>
+                  <span className="shrink-0 font-bold tabular-nums">
+                    {formatNaira(row.amountKobo)}
+                  </span>
+                </label>
+              );
+            })}
+          </div>
+        )}
+
+        {excludedCount > 0 && (
+          <p className="text-[10px] font-medium text-amber-800">
+            {excludedCount} {excludedCount === 1 ? 'job' : 'jobs'} excluded from this report. Your
+            WorkLog records are unchanged.
+          </p>
+        )}
       </div>
 
       {/* Expenses Section */}
@@ -789,15 +939,23 @@ export function OwnerDailyReportPanel() {
           </div>
         )}
 
-      {/* Options & Note */}
+      {/* Report Content Toggles & Note */}
       <div className="space-y-1.5 text-xs text-slate-700">
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={includeWorkSummary}
+            onChange={(e) => setIncludeWorkSummary(e.target.checked)}
+          />
+          <span>Include washes done summary (cars, bikes, rugs count)</span>
+        </label>
         <label className="flex items-center gap-2">
           <input
             type="checkbox"
             checked={includeItemizedList}
             onChange={(e) => setIncludeItemizedList(e.target.checked)}
           />
-          <span>Include each wash item in the report</span>
+          <span>Include list of jobs done (itemized sales)</span>
         </label>
         <label className="flex items-center gap-2">
           <input
@@ -839,7 +997,6 @@ export function OwnerDailyReportPanel() {
           </button>
         </div>
 
-        {/* Keep canvas always mounted so Share image + text & Save PNG work even when hidden */}
         <div
           className={
             showImagePreview

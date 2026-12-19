@@ -1,4 +1,5 @@
 'use client';
+import type { MouseEvent as ReactMouseEvent } from 'react';
 import { STAFF_PROFILE } from '@/lib/staff-profile';
 
 import Link from 'next/link';
@@ -14,6 +15,42 @@ import {
   Wifi,
   WifiOff,
 } from 'lucide-react';
+
+let washlogNavTimer: ReturnType<typeof setTimeout> | null = null;
+
+function handleWashlogNavClick(e: ReactMouseEvent<HTMLElement>) {
+  if (washlogNavTimer !== null) {
+    clearTimeout(washlogNavTimer);
+    washlogNavTimer = null;
+  }
+  const target = e.target as HTMLElement | null;
+  const anchor = target ? (target.closest('a[href]') as HTMLAnchorElement | null) : null;
+  if (!anchor) return;
+  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+  const hrefAttr = anchor.getAttribute('href') || '';
+  if (!hrefAttr.startsWith('/')) return;
+  const targetUrl = new URL(anchor.href, window.location.href);
+  if (targetUrl.origin !== window.location.origin) return;
+  const startPath = window.location.pathname;
+  const dest = targetUrl.pathname + targetUrl.search + targetUrl.hash;
+  if (targetUrl.pathname === startPath && targetUrl.search === window.location.search) {
+    e.preventDefault();
+    return;
+  }
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    e.preventDefault();
+    e.stopPropagation();
+    window.location.assign(dest);
+    return;
+  }
+  washlogNavTimer = setTimeout(() => {
+    washlogNavTimer = null;
+    if (window.location.pathname === startPath && startPath !== targetUrl.pathname) {
+      window.location.assign(dest);
+    }
+  }, 450);
+}
+
 import { AuthGate, useAuth } from '@/components/AuthGate';
 import { getLagosDateKey } from '@/lib/dates';
 import { useIsClient, useOnlineStatus, useWashLogInit } from '@/lib/use-washlog';
@@ -101,8 +138,8 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
 
       <nav
         aria-label="Primary navigation"
-        className="fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200/80 pb-[env(safe-area-inset-bottom)] shadow-[0_-4px_20px_rgba(15,23,42,0.05)]"
-      >
+        className="touch-manipulation pointer-events-auto fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200/80 pb-[env(safe-area-inset-bottom)] shadow-[0_-4px_20px_rgba(15,23,42,0.05)]"
+       onClickCapture={handleWashlogNavClick}>
         <div className="max-w-lg mx-auto grid grid-cols-6 px-1 py-1 gap-0.5">
           {NAV_ITEMS.map(({ href, label, icon: Icon }) => {
             const active = href === '/' ? pathname === '/' : pathname.startsWith(href);

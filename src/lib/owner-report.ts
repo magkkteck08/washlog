@@ -386,11 +386,18 @@ export function computeDailyOwnerReport(params: {
 
 export function buildOwnerReportEmail(params: {
   summary: DailyOwnerReportSummary;
+  includeWorkSummary?: boolean;
   includeItemizedList: boolean;
   includeWorkerBreakdown: boolean;
   note: string;
 }): { subject: string; body: string } {
-  const { summary, includeItemizedList, includeWorkerBreakdown, note } = params;
+  const {
+    summary,
+    includeWorkSummary = true,
+    includeItemizedList,
+    includeWorkerBreakdown,
+    note,
+  } = params;
   const readableDate = formatReadableDate(summary.dateKey);
   const subject = `${STAFF_PROFILE.company} Daily Sales Report - ${summary.dateKey}`;
 
@@ -400,15 +407,17 @@ export function buildOwnerReportEmail(params: {
     `Here is the end-of-day sales report for ${STAFF_PROFILE.company} (${readableDate}):`,
     ``,
     `DAILY WORK SUMMARY`,
-    `- Cars washed: ${summary.cars.count} (${formatNaira(summary.cars.revenueKobo)})`,
-    `- Bikes washed: ${summary.bikes.count} (${formatNaira(summary.bikes.revenueKobo)})`,
   ];
 
-  if (summary.rugs.count > 0) {
-    lines.push(`- Rugs washed: ${summary.rugs.count} (${formatNaira(summary.rugs.revenueKobo)})`);
+  if (includeWorkSummary) {
+    lines.push(`- Cars washed: ${summary.cars.count} (${formatNaira(summary.cars.revenueKobo)})`);
+    lines.push(`- Bikes washed: ${summary.bikes.count} (${formatNaira(summary.bikes.revenueKobo)})`);
+    if (summary.rugs.count > 0) {
+      lines.push(`- Rugs washed: ${summary.rugs.count} (${formatNaira(summary.rugs.revenueKobo)})`);
+    }
+    lines.push(`- Total jobs: ${summary.totalWashes}`);
   }
 
-  lines.push(`- Total jobs: ${summary.totalWashes}`);
   lines.push(`- Total customer payments received: ${formatNaira(summary.grossRevenueKobo)}`);
   lines.push(``);
 

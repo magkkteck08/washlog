@@ -8,6 +8,7 @@ import { STAFF_PROFILE } from '@/lib/staff-profile';
 
 export interface OwnerReportImageParams {
   summary: DailyOwnerReportSummary;
+  includeWorkSummary?: boolean;
   includeItemizedList: boolean;
   includeWorkerBreakdown: boolean;
   note: string;
@@ -143,6 +144,7 @@ export function renderOwnerReportToCanvas(
   params: OwnerReportImageParams,
 ): void {
   const { summary, includeItemizedList, includeWorkerBreakdown, note } = params;
+  const showWorkSummary = params.includeWorkSummary !== false;
 
   const W = 1080;
   const SHEET_X = 32;
@@ -188,7 +190,7 @@ export function renderOwnerReportToCanvas(
   const FOOTER_H = 86;
 
   let calcH = SHEET_Y + HEADER_H + 34;
-  calcH += 30 + 136 + 18 + 94 + 34; // Work summary
+  calcH += showWorkSummary ? 30 + 136 + 18 + 94 + 34 : 30 + 94 + 34; // Work summary
   calcH += 30 + expCardH + 34; // Expenses
   calcH += 30 + 26 + splitCardH + 34; // Split & Final
   if (hasItemized) calcH += 30 + itemizedCardH + 30;
@@ -310,43 +312,45 @@ export function renderOwnerReportToCanvas(
     INNER_X,
     y + 18,
     'DAILY WORK SUMMARY',
-    `${summary.totalWashes} ${summary.totalWashes === 1 ? 'total job' : 'total jobs'}`,
+    showWorkSummary ? `${summary.totalWashes} ${summary.totalWashes === 1 ? 'total job' : 'total jobs'}` : undefined,
     INNER_W,
   );
   y += 30;
 
-  const cards = [
-    { title: 'CARS WASHED', count: summary.cars.count, rev: summary.cars.revenueKobo },
-    { title: 'BIKES WASHED', count: summary.bikes.count, rev: summary.bikes.revenueKobo },
-    ...(hasRugs
-      ? [{ title: 'RUGS WASHED', count: summary.rugs.count, rev: summary.rugs.revenueKobo }]
-      : []),
-  ];
-  const cardGap = 18;
-  const cardW = (INNER_W - cardGap * (cards.length - 1)) / cards.length;
-  cards.forEach((c, idx) => {
-    const cx = INNER_X + idx * (cardW + cardGap);
-    roundRectPath(ctx, cx, y, cardW, 136, 20);
-    ctx.fillStyle = '#f8fafc';
-    ctx.fill();
-    ctx.strokeStyle = '#e2e8f0';
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
+  if (showWorkSummary) {
+    const cards = [
+      { title: 'CARS WASHED', count: summary.cars.count, rev: summary.cars.revenueKobo },
+      { title: 'BIKES WASHED', count: summary.bikes.count, rev: summary.bikes.revenueKobo },
+      ...(hasRugs
+        ? [{ title: 'RUGS WASHED', count: summary.rugs.count, rev: summary.rugs.revenueKobo }]
+        : []),
+    ];
+    const cardGap = 18;
+    const cardW = (INNER_W - cardGap * (cards.length - 1)) / cards.length;
+    cards.forEach((c, idx) => {
+      const cx = INNER_X + idx * (cardW + cardGap);
+      roundRectPath(ctx, cx, y, cardW, 136, 20);
+      ctx.fillStyle = '#f8fafc';
+      ctx.fill();
+      ctx.strokeStyle = '#e2e8f0';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
 
-    ctx.textAlign = 'left';
-    ctx.font = `700 16px ${FONT}`;
-    ctx.fillStyle = '#64748b';
-    ctx.fillText(c.title, cx + 22, y + 36);
+      ctx.textAlign = 'left';
+      ctx.font = `700 16px ${FONT}`;
+      ctx.fillStyle = '#64748b';
+      ctx.fillText(c.title, cx + 22, y + 36);
 
-    ctx.font = `900 46px ${FONT}`;
-    ctx.fillStyle = '#0f172a';
-    ctx.fillText(String(c.count), cx + 22, y + 88);
+      ctx.font = `900 46px ${FONT}`;
+      ctx.fillStyle = '#0f172a';
+      ctx.fillText(String(c.count), cx + 22, y + 88);
 
-    ctx.font = `700 22px ${FONT}`;
-    ctx.fillStyle = '#047857';
-    ctx.fillText(fitText(ctx, formatNaira(c.rev), cardW - 44), cx + 22, y + 120);
-  });
-  y += 136 + 18;
+      ctx.font = `700 22px ${FONT}`;
+      ctx.fillStyle = '#047857';
+      ctx.fillText(fitText(ctx, formatNaira(c.rev), cardW - 44), cx + 22, y + 120);
+    });
+    y += 136 + 18;
+  }
 
   // Total customer payments received highlight bar
   roundRectPath(ctx, INNER_X, y, INNER_W, 94, 20);
