@@ -1,8 +1,19 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Check, Copy, FileText, Mail, MessageCircle, Plus, Share2, Trash2 } from 'lucide-react';
+import {
+  Check,
+  Copy,
+  Download,
+  FileText,
+  Image as ImageIcon,
+  Mail,
+  MessageCircle,
+  Plus,
+  Share2,
+  Trash2,
+} from 'lucide-react';
 import { FeedbackBanner } from '@/components/money/shared';
 import { getLagosDateKey } from '@/lib/dates';
 import { db } from '@/lib/db';
@@ -19,6 +30,11 @@ import {
   type ExpenseRule,
   type ReportExpenseLine,
 } from '@/lib/owner-report';
+import {
+  getOwnerReportImageFilename,
+  ownerReportCanvasToBlob,
+  renderOwnerReportToCanvas,
+} from '@/lib/owner-report-image';
 
 const EMAIL_KEY = 'washlog.ownerReport.email.v1';
 const WHATSAPP_KEY = 'washlog.ownerReport.whatsapp.v1';
@@ -32,6 +48,7 @@ interface SavedShopExpense {
 }
 
 export function OwnerDailyReportPanel() {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const today = getLagosDateKey();
   const yesterday = shiftDateKey(today, -1);
 
@@ -48,7 +65,9 @@ export function OwnerDailyReportPanel() {
   const [includeWorkerBreakdown, setIncludeWorkerBreakdown] = useState(true);
   const [note, setNote] = useState('');
   const [showPreview, setShowPreview] = useState(false);
+  const [showImagePreview, setShowImagePreview] = useState(true);
 
+  const [imageBusy, setImageBusy] = useState(false);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -151,6 +170,17 @@ export function OwnerDailyReportPanel() {
       expenseRule,
     });
   }, [dbData, selectedDate, includedExpenses, expenseRule]);
+
+  // Keep the hidden/visible canvas in sync so Save PNG & Share image + text work instantaneously
+  useEffect(() => {
+    if (!canvasRef.current) return;
+    renderOwnerReportToCanvas(canvasRef.current, {
+      summary,
+      includeItemizedList,
+      includeWorkerBreakdown,
+      note,
+    });
+  }, [summary, includeItemizedList, includeWorkerBreakdown, note]);
 
   const emailDraft = useMemo(
     () =>
@@ -271,6 +301,89 @@ export function OwnerDailyReportPanel() {
     }
   }
 
+  function downloadBlob(blob: Blob, filename: string) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  async function handleSavePng() {
+    if (!canvasRef.current) return;
+    setError(null);
+    setNotice(null);
+    setImageBusy(true);
+    try {
+      renderOwnerReportToCanvas(canvasRef.current, {
+        summary,
+        includeItemizedList,
+        includeWorkerBreakdown,
+        note,
+      });
+      const blob = await ownerReportCanvasToBlob(canvasRef.current);
+      const filename = getOwnerReportImageFilename(selectedDate);
+      downloadBlob(blob, filename);
+      setNotice(`Saved ${filename} to your downloads.`);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Could not save report image.');
+    } finally {
+      setImageBusy(false);
+    }
+  }
+
+  async function handleShareImageAndText() {
+    if (!canvasRef.current) return;
+    setError(null);
+    setNotice(null);
+    setImageBusy(true);
+    try {
+      renderOwnerReportToCanvas(canvasRef.current, {
+        summary,
+        includeItemizedList,
+        includeWorkerBreakdown,
+        note,
+      });
+      const blob = await ownerReportCanvasToBlob(canvasRef.current);
+      const filename = getOwnerReportImageFilename(selectedDate);
+      const file = new File([blob], filename, { type: 'image/png' });
+      const nav = window.navigator as Navigator & {
+        canShare?: (data?: ShareData) => boolean;
+      };
+
+      if (
+        typeof nav.share === 'function' &&
+        typeof nav.canShare === 'function' &&
+        nav.canShare({ files: [file] })
+      ) {
+        await nav.share({
+          files: [file],
+          title: emailDraft.subject,
+          text: whatsappText,
+        });
+        setNotice(
+          whatsappText.length > 1000
+            ? 'Shared image and text. If WhatsApp trims a long caption, tap Copy to paste the full text.'
+            : 'Shared report image and text.',
+        );
+      } else {
+        downloadBlob(blob, filename);
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(whatsappText).catch(() => {});
+        }
+        setNotice('Report PNG downloaded and full text copied — attach both in WhatsApp or Gmail.');
+      }
+    } catch (err: unknown) {
+      if (err instanceof Error && err.name === 'AbortError') return;
+      setError(err instanceof Error ? err.message : 'Could not share report image.');
+    } finally {
+      setImageBusy(false);
+    }
+  }
+
   function handleWhatsAppClick(e: React.MouseEvent<HTMLAnchorElement>) {
     setError(null);
     setNotice(null);
@@ -281,7 +394,7 @@ export function OwnerDailyReportPanel() {
     }
     if (whatsappUrl.length > 2000) {
       setNotice(
-        'Opening WhatsApp. If the bottom of the list gets cut off, tap Copy and paste it in.',
+        'Opening WhatsApp text chat. If the bottom of the list gets cut off, tap Copy and paste it in.',
       );
     } else {
       setNotice(
@@ -335,7 +448,7 @@ export function OwnerDailyReportPanel() {
           title: emailDraft.subject,
           text: emailDraft.body,
         });
-        setNotice('Report shared.');
+        setNotice('Report text shared.');
       } else {
         await handleCopyReport();
       }
@@ -358,9 +471,8 @@ export function OwnerDailyReportPanel() {
       </div>
 
       <p className="text-xs text-slate-500 leading-relaxed">
-        Prepare a ready-to-send WhatsApp or email report with today&apos;s car and bike counts,
-        gross amount collected, shop expenses (like petrol), and the final percentage after
-        expenses.
+        Share a clean PNG report card with full text (or send direct via WhatsApp/email) with
+        today&apos;s car and bike counts, customer payments received, expenses, and final split.
       </p>
 
       {/* Date Picker & Quick Day Switch */}
@@ -473,14 +585,14 @@ export function OwnerDailyReportPanel() {
           }`}
         >
           <p className="text-[10px] font-semibold uppercase tracking-wide text-emerald-800">
-            Total collected (Gross)
+            Total customer payments received
           </p>
           <p className="text-lg font-extrabold text-emerald-950 leading-tight">
             {formatNaira(summary.grossRevenueKobo)}
           </p>
           <p className="text-[11px] text-emerald-800/80">
-            Biz {formatPct(summary.grossBusinessPct)} &middot; Me{' '}
-            {formatPct(summary.grossPersonalPct)} &middot; Col{' '}
+            Business {formatPct(summary.grossBusinessPct)} &middot; Supervisor{' '}
+            {formatPct(summary.grossPersonalPct)} &middot; Colleague{' '}
             {formatPct(summary.grossColleaguePct)}
           </p>
         </div>
@@ -632,7 +744,7 @@ export function OwnerDailyReportPanel() {
           </span>
         </div>
         <div className="flex items-center justify-between gap-2 text-xs border-t border-white/10 pt-2">
-          <span className="text-emerald-100">Net to Owner / Business</span>
+          <span className="text-emerald-100">Final amount due to Owner/Business</span>
           <span className="font-extrabold text-emerald-300 text-sm">
             {formatNaira(summary.finalBusinessKobo)}{' '}
             <span className="text-[11px] font-semibold text-emerald-100/90">
@@ -643,7 +755,7 @@ export function OwnerDailyReportPanel() {
         {includeWorkerBreakdown && (
           <div className="flex items-center justify-between gap-2 text-[11px] text-slate-200/90">
             <span>
-              You: <strong>{formatNaira(summary.finalPersonalKobo)}</strong> (
+              Supervisor earnings: <strong>{formatNaira(summary.finalPersonalKobo)}</strong> (
               {formatPct(summary.netPersonalPctOfGross)})
             </span>
             <span>
@@ -653,6 +765,29 @@ export function OwnerDailyReportPanel() {
           </div>
         )}
       </div>
+
+      {summary.totalWashes > 0 &&
+        (!summary.reconcilesToGross ||
+          summary.duplicateRoleCount > 0 ||
+          summary.unallocatedCount > 0) && (
+          <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-[11px] text-amber-900 space-y-0.5">
+            <p className="font-bold">Allocation check</p>
+            {summary.duplicateRoleCount > 0 && (
+              <p>
+                {summary.duplicateRoleCount} job(s) had duplicate allocation rows in local
+                storage; totals were grouped by role to avoid double labels.
+              </p>
+            )}
+            {summary.unallocatedCount > 0 && (
+              <p>{summary.unallocatedCount} job(s) have no recorded allocation rows.</p>
+            )}
+            {!summary.reconcilesToGross && (
+              <p>
+                Recorded allocations do not add up to total customer payments received.
+              </p>
+            )}
+          </div>
+        )}
 
       {/* Options & Note */}
       <div className="space-y-1.5 text-xs text-slate-700">
@@ -670,7 +805,7 @@ export function OwnerDailyReportPanel() {
             checked={includeWorkerBreakdown}
             onChange={(e) => setIncludeWorkerBreakdown(e.target.checked)}
           />
-          <span>Include supervisor &amp; colleague shares</span>
+          <span>Include supervisor &amp; colleague earnings</span>
         </label>
       </div>
 
@@ -683,18 +818,40 @@ export function OwnerDailyReportPanel() {
         className="w-full min-w-0 rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900"
       />
 
-      {/* Message Preview Toggle */}
-      <div>
-        <button
-          type="button"
-          onClick={() => setShowPreview((v) => !v)}
-          className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-800"
+      {/* Preview Toggles */}
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center gap-4">
+          <button
+            type="button"
+            onClick={() => setShowImagePreview((v) => !v)}
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-800"
+          >
+            <ImageIcon className="w-3.5 h-3.5" />
+            <span>{showImagePreview ? 'Hide report image' : 'Preview report image'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowPreview((v) => !v)}
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700"
+          >
+            <FileText className="w-3.5 h-3.5" />
+            <span>{showPreview ? 'Hide text preview' : 'Preview message text'}</span>
+          </button>
+        </div>
+
+        {/* Keep canvas always mounted so Share image + text & Save PNG work even when hidden */}
+        <div
+          className={
+            showImagePreview
+              ? 'max-h-[420px] overflow-y-auto rounded-2xl border border-slate-200 bg-slate-200 p-1 shadow-inner'
+              : 'hidden'
+          }
         >
-          <FileText className="w-3.5 h-3.5" />
-          <span>{showPreview ? 'Hide message preview' : 'Preview message text'}</span>
-        </button>
+          <canvas ref={canvasRef} className="w-full h-auto block rounded-xl" />
+        </div>
+
         {showPreview && (
-          <pre className="mt-2 max-h-64 overflow-y-auto whitespace-pre-wrap rounded-xl bg-slate-900 text-slate-100 p-3 text-[11px] leading-relaxed font-sans">
+          <pre className="max-h-64 overflow-y-auto whitespace-pre-wrap rounded-xl bg-slate-900 text-slate-100 p-3 text-[11px] leading-relaxed font-sans">
             {`WhatsApp: ${normalizedWa ? `+${normalizedWa}` : '(pick contact in WhatsApp)'}\nEmail: ${ownerEmail.trim() || '(enter when sending)'}\nSubject: ${emailDraft.subject}\n\n${emailDraft.body}`}
           </pre>
         )}
@@ -702,22 +859,44 @@ export function OwnerDailyReportPanel() {
 
       <FeedbackBanner error={error} notice={notice} />
 
-      {/* Action Buttons (2x2 grid for clean mobile tap targets) */}
+      {/* Primary Image + Text Share Row */}
+      <div className="grid grid-cols-2 gap-2">
+        <button
+          type="button"
+          disabled={imageBusy}
+          onClick={handleShareImageAndText}
+          className="rounded-xl bg-emerald-700 py-2.5 px-3 text-xs font-bold text-white flex items-center justify-center gap-1.5 shadow-sm disabled:opacity-50"
+        >
+          <ImageIcon className="w-3.5 h-3.5 shrink-0" />
+          <span>{imageBusy ? 'Preparing...' : 'Share image + text'}</span>
+        </button>
+        <button
+          type="button"
+          disabled={imageBusy}
+          onClick={handleSavePng}
+          className="rounded-xl border border-emerald-700 bg-emerald-50 py-2.5 px-3 text-xs font-bold text-emerald-900 flex items-center justify-center gap-1.5 disabled:opacity-50"
+        >
+          <Download className="w-3.5 h-3.5 shrink-0" />
+          <span>Save PNG</span>
+        </button>
+      </div>
+
+      {/* Direct Channels & Copy */}
       <div className="grid grid-cols-2 gap-2">
         <a
           href={waIsInvalid ? '#' : whatsappUrl}
           target={waIsInvalid ? undefined : '_blank'}
           rel={waIsInvalid ? undefined : 'noopener noreferrer'}
           onClick={handleWhatsAppClick}
-          className="rounded-xl bg-emerald-700 py-2.5 px-3 text-xs font-bold text-white flex items-center justify-center gap-1.5 shadow-sm"
+          className="rounded-xl bg-slate-900 py-2.5 px-3 text-xs font-bold text-white flex items-center justify-center gap-1.5 shadow-sm"
         >
           <MessageCircle className="w-3.5 h-3.5 shrink-0" />
-          <span>WhatsApp</span>
+          <span>WhatsApp text</span>
         </a>
         <button
           type="button"
           onClick={handleSendEmail}
-          className="rounded-xl bg-slate-900 py-2.5 px-3 text-xs font-bold text-white flex items-center justify-center gap-1.5 shadow-sm"
+          className="rounded-xl border border-slate-300 bg-white py-2.5 px-3 text-xs font-semibold text-slate-800 flex items-center justify-center gap-1.5"
         >
           <Mail className="w-3.5 h-3.5 shrink-0" />
           <span>Email</span>
@@ -728,7 +907,7 @@ export function OwnerDailyReportPanel() {
           className="rounded-xl border border-slate-300 bg-white py-2.5 px-3 text-xs font-semibold text-slate-800 flex items-center justify-center gap-1.5"
         >
           <Share2 className="w-3.5 h-3.5 shrink-0" />
-          <span>Share</span>
+          <span>Share text</span>
         </button>
         <button
           type="button"
@@ -740,9 +919,14 @@ export function OwnerDailyReportPanel() {
           ) : (
             <Copy className="w-3.5 h-3.5 shrink-0" />
           )}
-          <span>{copied ? 'Copied' : 'Copy'}</span>
+          <span>{copied ? 'Copied' : 'Copy text'}</span>
         </button>
       </div>
+
+      <p className="text-[10px] text-slate-500 leading-snug">
+        Tip: Tap <strong>Share image + text</strong> and pick WhatsApp to send both the PNG card
+        and text together. The direct <strong>WhatsApp text</strong> button sends text only.
+      </p>
     </section>
   );
 }
