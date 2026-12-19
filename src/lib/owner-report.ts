@@ -24,6 +24,7 @@ export interface DailyOwnerReportSummary {
   rugs: WashKindSummary;
   totalWashes: number;
   grossRevenueKobo: number;
+  grossAllocatedKobo: number;
   businessGrossKobo: number;
   personalGrossKobo: number;
   colleagueGrossKobo: number;
@@ -41,6 +42,10 @@ export interface DailyOwnerReportSummary {
   netBusinessPctOfGross: number;
   netPersonalPctOfGross: number;
   netColleaguePctOfGross: number;
+  duplicateRoleCount: number;
+  unallocatedCount: number;
+  mismatchedWashCount: number;
+  reconcilesToGross: boolean;
   washRows: Array<{
     id: string;
     time: string;
@@ -83,6 +88,10 @@ const SHOP_EXPENSE_KEYWORDS = [
   'air freshener',
   'tyre',
 ];
+
+function sanitizeInlineText(value: string | undefined | null): string {
+  return (value ?? '').replace(/\s+/g, ' ').trim();
+}
 
 export function isLikelyShopExpense(description: string, category?: string): boolean {
   const hay = `${description} ${category ?? ''}`.toLowerCase();
@@ -133,6 +142,91 @@ export function formatReadableDate(dateKey: string): string {
   });
 }
 
+function summarizeWashAllocation(
+  cw: CarWash,
+  wAllocs: Allocation[],
+): {
+  bizKobo: number;
+  perKobo: number;
+  colKobo: number;
+  splitSummary: string;
+  hasDuplicateRole: boolean;
+  isUnallocated: boolean;
+  hasAmountMismatch: boolean;
+} {
+  if (wAllocs.length === 0) {
+    return {
+      bizKobo: 0,
+      perKobo: 0,
+      colKobo: 0,
+      splitSummary: 'No allocation recorded',
+      hasDuplicateRole: false,
+      isUnallocated: true,
+      hasAmountMismatch: cw.totalAmountKobo !== 0,
+    };
+  }
+
+  let bizKobo = 0;
+  let perKobo = 0;
+  let colKobo = 0;
+  let bizCount = 0;
+  let perCount = 0;
+  let colCount = 0;
+  let bizSnap = 0;
+  let perSnap = 0;
+  let colSnap = 0;
+
+  for (const al of wAllocs) {
+    const amt = Number.isFinite(al.amountKobo) ? al.amountKobo : 0;
+    const pct = Number.isFinite(al.percentageSnapshot) ? al.percentageSnapshot : 0;
+    if (al.role === 'business') {
+      bizKobo += amt;
+      bizCount += 1;
+      bizSnap = pct;
+    } else if (al.role === 'personal') {
+      perKobo += amt;
+      perCount += 1;
+      perSnap = pct;
+    } else if (al.role === 'colleague') {
+      colKobo += amt;
+      colCount += 1;
+      colSnap = pct;
+    }
+  }
+
+  const hasDuplicateRole = bizCount > 1 || perCount > 1 || colCount > 1;
+  const allocatedSum = bizKobo + perKobo + colKobo;
+  const hasAmountMismatch = Math.abs(allocatedSum - cw.totalAmountKobo) > 1;
+
+  const gross = cw.totalAmountKobo;
+  const bizPctFromAmt = gross > 0 ? (bizKobo / gross) * 100 : 0;
+  const perPctFromAmt = gross > 0 ? (perKobo / gross) * 100 : 0;
+  const colPctFromAmt = gross > 0 ? (colKobo / gross) * 100 : 0;
+
+  const snapSum = bizSnap + perSnap + colSnap;
+  const snapshotsMatchAmounts =
+    !hasDuplicateRole &&
+    !hasAmountMismatch &&
+    Math.abs(snapSum - 100) <= 0.2 &&
+    Math.abs(bizSnap - bizPctFromAmt) <= 0.5 &&
+    Math.abs(perSnap - perPctFromAmt) <= 0.5 &&
+    Math.abs(colSnap - colPctFromAmt) <= 0.5;
+
+  const bizPct = snapshotsMatchAmounts ? bizSnap : bizPctFromAmt;
+  const perPct = snapshotsMatchAmounts ? perSnap : perPctFromAmt;
+  const colPct = snapshotsMatchAmounts ? colSnap : colPctFromAmt;
+
+  return {
+    bizKobo,
+    perKobo,
+    colKobo,
+    splitSummary: `Business ${formatPct(bizPct)} / Supervisor ${formatPct(perPct)} / Colleague ${formatPct(colPct)}`,
+    hasDuplicateRole,
+    isUnallocated: false,
+    hasAmountMismatch,
+  };
+}
+
 export function computeDailyOwnerReport(params: {
   dateKey: string;
   carWashes: CarWash[];
@@ -144,7 +238,10 @@ export function computeDailyOwnerReport(params: {
 
   const dayWashes = carWashes
     .filter((cw) => !cw.isDeleted && cw.effectiveDate === dateKey)
-    .sort((a, b) => (a.effectiveTime || '').localeCompare(b.effectiveTime || ''));
+    .sort((a, b) => {
+      const tCmp = (a.effectiveTime || '').localeCompare(b.effectiveTime || '');
+      return tCmp !== 0 ? tCmp : a.id.localeCompare(b.id);
+    });
 
   const allocsByWash = new Map<string, Allocation[]>();
   for (const al of allocations) {
@@ -162,6 +259,9 @@ export function computeDailyOwnerReport(params: {
   let businessGrossKobo = 0;
   let personalGrossKobo = 0;
   let colleagueGrossKobo = 0;
+  let duplicateRoleCount = 0;
+  let unallocatedCount = 0;
+  let mismatchedWashCount = 0;
 
   const washRows = dayWashes.map((cw) => {
     const kind = classifyWashKind(cw);
@@ -179,38 +279,29 @@ export function computeDailyOwnerReport(params: {
     grossRevenueKobo += cw.totalAmountKobo;
 
     const wAllocs = allocsByWash.get(cw.id) ?? [];
-    let biz = 0;
-    let per = 0;
-    let col = 0;
-    const splitParts: string[] = [];
+    const allocSummary = summarizeWashAllocation(cw, wAllocs);
 
-    for (const al of wAllocs) {
-      if (al.role === 'business') biz += al.amountKobo;
-      else if (al.role === 'personal') per += al.amountKobo;
-      else if (al.role === 'colleague') col += al.amountKobo;
+    businessGrossKobo += allocSummary.bizKobo;
+    personalGrossKobo += allocSummary.perKobo;
+    colleagueGrossKobo += allocSummary.colKobo;
+    if (allocSummary.hasDuplicateRole) duplicateRoleCount += 1;
+    if (allocSummary.isUnallocated) unallocatedCount += 1;
+    if (allocSummary.hasAmountMismatch) mismatchedWashCount += 1;
 
-      if (al.amountKobo > 0 || al.percentageSnapshot > 0) {
-        const shortRole =
-          al.role === 'business' ? 'Biz' : al.role === 'personal' ? 'Me' : 'Col';
-        splitParts.push(`${shortRole} ${formatPct(al.percentageSnapshot)}`);
-      }
-    }
-
-    businessGrossKobo += biz;
-    personalGrossKobo += per;
-    colleagueGrossKobo += col;
+    const rawItem = cw.vehicleModel ? `${cw.vehicle} ${cw.vehicleModel}` : cw.vehicle;
 
     return {
       id: cw.id,
-      time: cw.effectiveTime || '',
+      time: sanitizeInlineText(cw.effectiveTime),
       kind,
-      item: cw.vehicleModel ? `${cw.vehicle} ${cw.vehicleModel}` : cw.vehicle,
-      service: cw.serviceType,
+      item: sanitizeInlineText(rawItem) || (kind === 'bike' ? 'Bike' : kind === 'rug' ? 'Rug' : 'Car'),
+      service: sanitizeInlineText(cw.serviceType) || 'Wash',
       amountKobo: cw.totalAmountKobo,
-      splitSummary: splitParts.join(' / '),
+      splitSummary: allocSummary.splitSummary,
     };
   });
 
+  const grossAllocatedKobo = businessGrossKobo + personalGrossKobo + colleagueGrossKobo;
   const totalExpensesKobo = expenses.reduce((sum, e) => sum + e.amountKobo, 0);
   const netAfterExpensesKobo = grossRevenueKobo - totalExpensesKobo;
 
@@ -226,13 +317,13 @@ export function computeDailyOwnerReport(params: {
   let finalColleagueKobo = 0;
 
   if (expenseRule === 'from_business') {
+    // Expenses deducted strictly from Business share; staff earnings untouched.
     finalBusinessKobo = businessGrossKobo - totalExpensesKobo;
     finalPersonalKobo = personalGrossKobo;
     finalColleagueKobo = colleagueGrossKobo;
-  } else {
-    const bizRatio = grossRevenueKobo > 0 ? businessGrossKobo / grossRevenueKobo : 0.6;
-    const perRatio = grossRevenueKobo > 0 ? personalGrossKobo / grossRevenueKobo : 0.2;
-    const colRatio = grossRevenueKobo > 0 ? colleagueGrossKobo / grossRevenueKobo : 0.2;
+  } else if (grossAllocatedKobo > 0) {
+    const perRatio = personalGrossKobo / grossAllocatedKobo;
+    const colRatio = colleagueGrossKobo / grossAllocatedKobo;
 
     if (netAfterExpensesKobo >= 0) {
       finalPersonalKobo = Math.round(netAfterExpensesKobo * perRatio);
@@ -243,7 +334,6 @@ export function computeDailyOwnerReport(params: {
       finalPersonalKobo = 0;
       finalColleagueKobo = 0;
     }
-    void bizRatio;
   }
 
   const netBusinessPctOfNet =
@@ -255,6 +345,12 @@ export function computeDailyOwnerReport(params: {
   const netColleaguePctOfGross =
     grossRevenueKobo > 0 ? (finalColleagueKobo / grossRevenueKobo) * 100 : 0;
 
+  const finalTotalPlusExpenses =
+    finalBusinessKobo + finalPersonalKobo + finalColleagueKobo + totalExpensesKobo;
+  const reconcilesToGross =
+    Math.abs(grossAllocatedKobo - grossRevenueKobo) <= 1 &&
+    Math.abs(finalTotalPlusExpenses - grossRevenueKobo) <= 1;
+
   return {
     dateKey,
     cars,
@@ -262,6 +358,7 @@ export function computeDailyOwnerReport(params: {
     rugs,
     totalWashes: dayWashes.length,
     grossRevenueKobo,
+    grossAllocatedKobo,
     businessGrossKobo,
     personalGrossKobo,
     colleagueGrossKobo,
@@ -279,6 +376,10 @@ export function computeDailyOwnerReport(params: {
     netBusinessPctOfGross,
     netPersonalPctOfGross,
     netColleaguePctOfGross,
+    duplicateRoleCount,
+    unallocatedCount,
+    mismatchedWashCount,
+    reconcilesToGross,
     washRows,
   };
 }
@@ -308,18 +409,16 @@ export function buildOwnerReportEmail(params: {
   }
 
   lines.push(`- Total jobs: ${summary.totalWashes}`);
-  lines.push(`- Total amount collected (Gross): ${formatNaira(summary.grossRevenueKobo)}`);
+  lines.push(`- Total customer payments received: ${formatNaira(summary.grossRevenueKobo)}`);
   lines.push(``);
 
   if (summary.expenses.length > 0) {
     lines.push(`DAILY EXPENSES`);
     for (const exp of summary.expenses) {
-      lines.push(`- ${exp.label}: ${formatNaira(exp.amountKobo)}`);
+      lines.push(`- ${sanitizeInlineText(exp.label) || 'Expense'}: ${formatNaira(exp.amountKobo)}`);
     }
     lines.push(`- Total expenses: ${formatNaira(summary.totalExpensesKobo)}`);
-    lines.push(
-      `- Balance after expenses: ${formatNaira(summary.netAfterExpensesKobo)}`,
-    );
+    lines.push(`- Balance after expenses: ${formatNaira(summary.netAfterExpensesKobo)}`);
     lines.push(``);
   } else {
     lines.push(`DAILY EXPENSES`);
@@ -333,20 +432,20 @@ export function buildOwnerReportEmail(params: {
       : 'Expenses deducted before percentage split';
 
   lines.push(`SPLIT & FINAL PERCENT (${ruleLabel})`);
+  lines.push(
+    `- Business share before expenses (${formatPct(summary.grossBusinessPct)}): ${formatNaira(summary.businessGrossKobo)}`,
+  );
 
   if (summary.expenseRule === 'from_business') {
-    lines.push(
-      `- Gross Business share (${formatPct(summary.grossBusinessPct)}): ${formatNaira(summary.businessGrossKobo)}`,
-    );
     if (summary.totalExpensesKobo > 0) {
       lines.push(`- Less expenses: -${formatNaira(summary.totalExpensesKobo)}`);
     }
     lines.push(
-      `- Net due to Owner/Business: ${formatNaira(summary.finalBusinessKobo)} (${formatPct(summary.netBusinessPctOfGross)} of gross${summary.totalExpensesKobo > 0 && summary.netAfterExpensesKobo > 0 ? `, ${formatPct(summary.netBusinessPctOfNet)} of net after expenses` : ''})`,
+      `- Final amount due to Owner/Business: ${formatNaira(summary.finalBusinessKobo)} (${formatPct(summary.netBusinessPctOfGross)} of gross${summary.totalExpensesKobo > 0 && summary.netAfterExpensesKobo > 0 ? `, ${formatPct(summary.netBusinessPctOfNet)} of net after expenses` : ''})`,
     );
   } else {
     lines.push(
-      `- Owner/Business share: ${formatNaira(summary.finalBusinessKobo)} (${formatPct(summary.grossBusinessPct)} of net after expenses, ${formatPct(summary.netBusinessPctOfGross)} of gross)`,
+      `- Final amount due to Owner/Business: ${formatNaira(summary.finalBusinessKobo)} (${formatPct(summary.grossBusinessPct)} of net after expenses, ${formatPct(summary.netBusinessPctOfGross)} of gross)`,
     );
   }
 
@@ -355,27 +454,28 @@ export function buildOwnerReportEmail(params: {
     const workerPctOfGross =
       summary.grossRevenueKobo > 0 ? (workerTotal / summary.grossRevenueKobo) * 100 : 0;
     lines.push(
-      `- Supervisor (${STAFF_PROFILE.name}): ${formatNaira(summary.finalPersonalKobo)} (${formatPct(summary.netPersonalPctOfGross)} of gross)`,
+      `- Supervisor earnings (${STAFF_PROFILE.name}): ${formatNaira(summary.finalPersonalKobo)} (${formatPct(summary.netPersonalPctOfGross)} of gross)`,
     );
     lines.push(
-      `- Colleague: ${formatNaira(summary.finalColleagueKobo)} (${formatPct(summary.netColleaguePctOfGross)} of gross)`,
+      `- Colleague earnings: ${formatNaira(summary.finalColleagueKobo)} (${formatPct(summary.netColleaguePctOfGross)} of gross)`,
     );
     lines.push(
-      `- Total staff share: ${formatNaira(workerTotal)} (${formatPct(workerPctOfGross)} of gross)`,
+      `- Total staff earnings: ${formatNaira(workerTotal)} (${formatPct(workerPctOfGross)} of gross)`,
     );
   }
 
   if (includeItemizedList && summary.washRows.length > 0) {
     lines.push(``);
     lines.push(`ITEMIZED SALES (${summary.washRows.length})`);
-    summary.washRows.forEach((row, idx) => {
+    for (let i = 0; i < summary.washRows.length; i += 1) {
+      const row = summary.washRows[i];
       const kindTag = row.kind === 'bike' ? '[Bike]' : row.kind === 'rug' ? '[Rug]' : '[Car]';
       const timeTag = row.time ? `${row.time} ` : '';
       const splitTag = row.splitSummary ? ` | ${row.splitSummary}` : '';
       lines.push(
-        `${idx + 1}. ${timeTag}${kindTag} ${row.item} - ${row.service}: ${formatNaira(row.amountKobo)}${splitTag}`,
+        `${i + 1}. ${timeTag}${kindTag} ${row.item} - ${row.service}: ${formatNaira(row.amountKobo)}${splitTag}`,
       );
-    });
+    }
   }
 
   const trimmedNote = note.trim();
